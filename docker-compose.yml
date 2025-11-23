@@ -1,0 +1,182 @@
+version: '3.8'
+
+services:
+  # PostgreSQL - Job Store
+  postgres:
+    image: postgres:15-alpine
+    container_name: job_postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=jobdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - job-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis - Task Queue & Rate Limiting
+  redis:
+    image: redis:7-alpine
+    container_name: job_redis
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - job-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # FastAPI - Job Submission API
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: job_api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./api:/app
+      - shared_jobs:/app/jobs
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/jobdb
+      - REDIS_URL=redis://redis:6379
+      - SECRET_KEY=your-secret-key-change-in-production
+      - MAX_JOBS_PER_USER=10
+      - MAX_CONCURRENT_JOBS=5
+      - JOB_TIMEOUT=300
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - job-network
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Worker Service 1
+  worker-1:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    container_name: job_worker_1
+    volumes:
+      - ./worker:/app
+      - ./api:/app/api
+      - shared_jobs:/app/jobs
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/jobdb
+      - REDIS_URL=redis://redis:6379
+      - WORKER_ID=worker-1
+      - JOB_TIMEOUT=300
+      - POLL_INTERVAL=2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    networks:
+      - job-network
+
+  # Worker Service 2
+  worker-2:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    container_name: job_worker_2
+    volumes:
+      - ./worker:/app
+      - ./api:/app/api
+      - shared_jobs:/app/jobs
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/jobdb
+      - REDIS_URL=redis://redis:6379
+      - WORKER_ID=worker-2
+      - JOB_TIMEOUT=300
+      - POLL_INTERVAL=2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    networks:
+      - job-network
+
+  # Worker Service 3
+  worker-3:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    container_name: job_worker_3
+    volumes:
+      - ./worker:/app
+      - ./api:/app/api
+      - shared_jobs:/app/jobs
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/jobdb
+      - REDIS_URL=redis://redis:6379
+      - WORKER_ID=worker-3
+      - JOB_TIMEOUT=300
+      - POLL_INTERVAL=2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    networks:
+      - job-network
+
+  # PgAdmin - Database Management (Optional)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: job_pgadmin
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=admin@admin.com
+      - PGADMIN_DEFAULT_PASSWORD=admin
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - job-network
+
+  # Redis Commander - Redis Management (Optional)
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: redis_commander
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    ports:
+      - "8081:8081"
+    depends_on:
+      - redis
+    networks:
+      - job-network
+
+networks:
+  job-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  shared_jobs:
+
+
